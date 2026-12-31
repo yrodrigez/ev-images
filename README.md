@@ -1,106 +1,106 @@
 # ev-images
 
-Servicio para subir, organizar y servir imágenes con permisos. TypeScript, Hono, PostgreSQL y sharp, con Clean Architecture.
+Service to upload, organise and serve images with permissions. TypeScript, Hono, PostgreSQL and sharp, following Clean Architecture.
 
-- [Glosario](GLOSSARY.md)
-- [Decisiones de arquitectura](docs/adr)
+- [Glossary](GLOSSARY.md)
+- [Architecture decisions](docs/adr)
 
-## Arrancar
+## Getting started
 
 ```bash
-cp .env.example .env   # rellena POSTGRES_PASSWORD y URL_SIGNING_SECRET
+cp .env.example .env   # fill in POSTGRES_PASSWORD and URL_SIGNING_SECRET
 docker compose up --build -d
 curl http://localhost:3000/api/v1/health
 ```
 
-Las migraciones se aplican solas antes de arrancar la API. Los datos viven en los volúmenes `postgres_data` e `images_data`: haz copia de los dos a la vez.
+Migrations are applied automatically before the API starts. Data lives in the `postgres_data` and `images_data` volumes: back up both at the same time.
 
-`JWT_ISSUER` debe ser idéntico al `iss` que escribe `everlasting-vendetta-api`, incluida la barra final.
+`JWT_ISSUER` must be identical to the `iss` written by `everlasting-vendetta-api`, including the trailing slash.
 
-## Permisos
+## Permissions
 
-La API acepta los access tokens ES256 de `everlasting-vendetta-api` y los verifica con su JWKS. Asigna estos permisos a los roles en `ev_role_permissions`:
+The API accepts the ES256 access tokens of `everlasting-vendetta-api` and verifies them with its JWKS. Assign these permissions to roles in `ev_role_permissions`:
 
-| Permiso            | Permite                                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------------------- |
-| `image.create`     | Subir imágenes y crear folders personales                                                           |
-| `image.management` | Organizar `public`; renombrar, mover, hacer privadas, borrar y restaurar imágenes de otras personas |
+| Permission         | Allows                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------- |
+| `image.create`     | Uploading images and creating personal folders                                                       |
+| `image.management` | Organising `public`; renaming, moving, making private, deleting and restoring images of other people |
 
-Cada persona gestiona lo suyo sin permisos adicionales. Los administradores tienen ambos.
+Everyone manages their own content without extra permissions. Administrators have both.
 
-`image.management` no permite ver una imagen privada ajena, así que tampoco permite publicarla.
+`image.management` does not allow seeing someone else's private image, so it does not allow publishing it either.
 
-## Subir una imagen
+## Uploading an image
 
 ```ts
-// 1. Con el token del usuario
+// 1. With the user's token
 const { uploadUrl } = await fetch(`${API}/uploads`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: JSON.stringify({
         name: file.name,
         byteSize: file.size,
-        folderId: "public", // o el id de un folder; sin él, la raíz personal
+        folderId: "public", // or a folder id; without it, the personal root
     }),
 }).then((response) => response.json());
 
-// 2. Directamente desde el navegador, sin token
+// 2. Straight from the browser, without a token
 const image = await fetch(uploadUrl, { method: "PUT", body: file }).then(
     (response) => response.json()
 );
 ```
 
-La URL caduca a los 10 minutos y sirve para una sola imagen. Si el envío falla, se puede reintentar con la misma. El origen de la web debe estar en `CORS_ORIGINS`.
+The URL expires after 10 minutes and is valid for a single image. If the transfer fails, it can be retried with the same URL. The origin of the website must be listed in `CORS_ORIGINS`.
 
-## Quién ve cada imagen
+## Who can see each image
 
-| `visibility` | Quién                                          |
-| ------------ | ---------------------------------------------- |
-| `public`     | Cualquiera                                     |
-| `restricted` | Propietario, `allowedUserIds` y `allowedRoles` |
-| `private`    | Propietario                                    |
+| `visibility` | Who                                        |
+| ------------ | ------------------------------------------ |
+| `public`     | Anyone                                     |
+| `restricted` | Owner, `allowedUserIds` and `allowedRoles` |
+| `private`    | Owner                                      |
 
-- Todo lo que está en la carpeta `public` es público.
-- En un folder personal, la imagen copia el `defaultAccess` del folder si no indicas `visibility`.
-- Al salir de `public`, toma el del folder de destino. Entre folders personales conserva el suyo.
+- Everything in the `public` folder is public.
+- In a personal folder, the image copies the folder's `defaultAccess` unless you set `visibility`.
+- When it leaves `public`, it takes the one of the destination folder. Between personal folders it keeps its own.
 
-Para mostrar o compartir una imagen no pública sin token, pide una signed view URL con `POST /images/:id/view-urls`. Dura 5 minutos, o hasta 7 días con `expiresInSeconds`. Cualquiera que tenga la URL ve la imagen.
+To show or share a non-public image without a token, request a signed view URL with `POST /images/:id/view-urls`. It lasts 5 minutes, or up to 7 days with `expiresInSeconds`. Anyone holding the URL can see the image.
 
 ## API
 
-Todas las rutas empiezan por `/api/v1`.
+All routes start with `/api/v1`.
 
-| Ruta                                            | Auth  | Uso                                                                                |
-| ----------------------------------------------- | ----- | ---------------------------------------------------------------------------------- |
-| `POST /uploads`                                 | Token | `name`, `byteSize`, `folderId?`, `visibility?`, `allowedUserIds?`, `allowedRoles?` |
-| `PUT /uploads/:id`                              | Firma | Contenido de la imagen                                                             |
-| `GET /images?folderId=&ownerId=&cursor=&limit=` | Token | `folderId=root` es la raíz; sin él, todos los folders                              |
-| `GET /images/:id`                               | Token | Metadatos                                                                          |
-| `PATCH /images/:id`                             | Token | `name`, `folderId`, `visibility`, `allowedUserIds`, `allowedRoles`                 |
-| `DELETE /images/:id`                            | Token | Enviar a la papelera                                                               |
-| `GET /images/:id/content?w=&q=`                 | Token | Sin `w`, el fichero original                                                       |
-| `POST /images/:id/view-urls`                    | Token | Crear una signed view URL                                                          |
-| `DELETE /images/:id/view-urls`                  | Token | Revocar todas las de la imagen                                                     |
-| `GET /public/images/:id?w=&q=`                  | No    | Imagen pública                                                                     |
-| `GET /signed/images/:id`                        | Firma | Destino de la signed view URL; admite `&w=` y `&q=`                                |
-| `GET /folders?parentId=&ownerId=`               | Token | Sin `parentId`, la raíz personal y `public`                                        |
-| `POST /folders`                                 | Token | `name`, `parentId?`, `defaultAccess?`                                              |
-| `PATCH /folders/:id`                            | Token | `name`, `parentId`, `defaultAccess`                                                |
-| `DELETE /folders/:id?recursive=true`            | Token | Sin `recursive`, solo si está vacío                                                |
-| `GET /trash?ownerId=&cursor=&limit=`            | Token | Imágenes borradas                                                                  |
-| `POST /trash/:id/restore`                       | Token | Restaurar, junto con su folder si se borró                                         |
-| `DELETE /trash/:id`                             | Token | Eliminar definitivamente                                                           |
-| `GET /health`                                   | No    | Estado de Postgres y del volumen                                                   |
+| Route                                           | Auth      | Use                                                                                |
+| ----------------------------------------------- | --------- | ---------------------------------------------------------------------------------- |
+| `POST /uploads`                                 | Token     | `name`, `byteSize`, `folderId?`, `visibility?`, `allowedUserIds?`, `allowedRoles?` |
+| `PUT /uploads/:id`                              | Signature | Image content                                                                      |
+| `GET /images?folderId=&ownerId=&cursor=&limit=` | Token     | `folderId=root` is the root; without it, all folders                               |
+| `GET /images/:id`                               | Token     | Metadata                                                                           |
+| `PATCH /images/:id`                             | Token     | `name`, `folderId`, `visibility`, `allowedUserIds`, `allowedRoles`                 |
+| `DELETE /images/:id`                            | Token     | Move to the trash                                                                  |
+| `GET /images/:id/content?w=&q=`                 | Token     | Without `w`, the original file                                                     |
+| `POST /images/:id/view-urls`                    | Token     | Create a signed view URL                                                           |
+| `DELETE /images/:id/view-urls`                  | Token     | Revoke all signed view URLs of the image                                           |
+| `GET /public/images/:id?w=&q=`                  | No        | Public image                                                                       |
+| `GET /signed/images/:id`                        | Signature | Target of the signed view URL; accepts `&w=` and `&q=`                             |
+| `GET /folders?parentId=&ownerId=`               | Token     | Without `parentId`, the personal root and `public`                                 |
+| `POST /folders`                                 | Token     | `name`, `parentId?`, `defaultAccess?`                                              |
+| `PATCH /folders/:id`                            | Token     | `name`, `parentId`, `defaultAccess`                                                |
+| `DELETE /folders/:id?recursive=true`            | Token     | Without `recursive`, only if it is empty                                           |
+| `GET /trash?ownerId=&cursor=&limit=`            | Token     | Deleted images                                                                     |
+| `POST /trash/:id/restore`                       | Token     | Restore, together with its folder if that was deleted                              |
+| `DELETE /trash/:id`                             | Token     | Delete permanently                                                                 |
+| `GET /health`                                   | No        | Status of Postgres and the volume                                                  |
 
-En cualquier `folderId` o `parentId` puedes escribir `public` en lugar de su id. `ownerId` es solo para `image.management`.
+In any `folderId` or `parentId` you can write `public` instead of its id. `ownerId` is only for `image.management`.
 
-Los errores tienen la forma `{ error, message, code, request_id }`. Una imagen a la que no tienes acceso responde 404.
+Errors have the shape `{ error, message, code, request_id }`. An image you have no access to responds with 404.
 
-> El fichero original conserva sus metadatos, GPS incluido, y puede descargarlo cualquier usuario con acceso a la imagen a través de `/images/:id/content`. Las rutas públicas y firmadas los eliminan, salvo en las animaciones, que se sirven tal cual.
+> The original file keeps its metadata, GPS included, and any user with access to the image can download it through `/images/:id/content`. The public and signed routes strip it, except for animations, which are served as they are.
 
 ## Next.js
 
-Aplica el `loader` solo a estas imágenes. Un `loaderFile` global cambiaría también las de otros dominios.
+Apply the `loader` to these images only. A global `loaderFile` would also change images from other domains.
 
 ```tsx
 "use client";
@@ -118,35 +118,35 @@ export function EvImage({ id, ...props }: Props) {
 }
 ```
 
-`w` admite los tamaños por defecto de Next y `q` los de `IMAGE_QUALITIES`. Si la web cambia `deviceSizes` o `imageSizes`, hay que actualizar `VARIANT_WIDTHS` en `src/application/services/image-delivery.ts`.
+`w` accepts Next's default sizes and `q` those in `IMAGE_QUALITIES`. If the website changes `deviceSizes` or `imageSizes`, update `VARIANT_WIDTHS` in `src/application/services/image-delivery.ts`.
 
-Si prefieres que optimice Next, usa `publicUrl` como `src` y añade el dominio a `remotePatterns`.
+If you prefer Next to do the optimisation, use `publicUrl` as `src` and add the domain to `remotePatterns`.
 
-## Producción
+## Production
 
-- **Caché:** las imágenes públicas se guardan 1 hora (`PUBLIC_CACHE_SECONDS`), así que una retirada puede seguir viéndose ese tiempo.
-- **Cloudflare:** no actives "Cache Everything" para este dominio. El formato depende de `Accept` y se mezclarían AVIF y WebP.
-- **Raspberry Pi:** codificar AVIF consume mucha CPU la primera vez que se pide cada tamaño. `IMAGE_FORMATS=webp` lo evita.
-- **`URL_SIGNING_SECRET`:** cambiarlo invalida todas las URLs firmadas.
+- **Cache:** public images are cached for 1 hour (`PUBLIC_CACHE_SECONDS`), so a retired one may remain visible for that long.
+- **Cloudflare:** do not enable "Cache Everything" for this domain. The format depends on `Accept`, so AVIF and WebP would get mixed up.
+- **Raspberry Pi:** encoding AVIF uses a lot of CPU the first time each size is requested. `IMAGE_FORMATS=webp` avoids it.
+- **`URL_SIGNING_SECRET`:** changing it invalidates every signed URL.
 
-El resto de opciones está en [.env.example](.env.example).
+The remaining options are in [.env.example](.env.example).
 
-## Desarrollo
+## Development
 
 ```bash
 pnpm install
-pnpm test               # los de integración necesitan Docker en marcha
+pnpm test               # integration tests need Docker running
 pnpm typecheck && pnpm lint
 ```
 
 ```
 src/
-  domain/          entidades, reglas de acceso e interfaces de repositorios
-  application/     casos de uso y puertos
-  infrastructure/  Postgres, disco, sharp, JWKS, firmas y HTTP
-  container.ts     une cada puerto con su implementación
+  domain/          entities, access rules and repository interfaces
+  application/     use cases and ports
+  infrastructure/  Postgres, disk, sharp, JWKS, signatures and HTTP
+  container.ts     binds each port to its implementation
 ```
 
-ESLint impide que `domain` y `application` importen de capas externas.
+ESLint prevents `domain` and `application` from importing outer layers.
 
-Para ejecutarla fuera de Docker necesitas un Postgres propio y `DATABASE_URL` y `DATA_DIR` en `.env`. Exporta `DATABASE_URL` también al lanzar `pnpm migrate`, y después usa `pnpm dev`.
+To run it outside Docker you need your own Postgres, plus `DATABASE_URL` and `DATA_DIR` in `.env`. Export `DATABASE_URL` when running `pnpm migrate` too, and then use `pnpm dev`.
