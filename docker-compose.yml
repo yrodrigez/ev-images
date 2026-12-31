@@ -1,0 +1,78 @@
+name: ev-images
+
+x-database-url: &database-url postgres://ev_images:${POSTGRES_PASSWORD:?Set it in .env}@postgres:5432/ev_images
+
+services:
+    postgres:
+        image: postgres:17-alpine
+        environment:
+            POSTGRES_USER: ev_images
+            POSTGRES_DB: ev_images
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+        volumes:
+            - postgres_data:/var/lib/postgresql/data
+        healthcheck:
+            # Over TCP: while it initialises, Postgres only listens on a socket.
+            test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ev_images"]
+            interval: 3s
+            timeout: 3s
+            retries: 20
+        restart: unless-stopped
+
+    migrate:
+        image: ev-images
+        build: .
+        command:
+            [
+                "node_modules/.bin/node-pg-migrate",
+                "up",
+                "--migrations-dir",
+                "migrations",
+            ]
+        environment:
+            DATABASE_URL: *database-url
+        healthcheck:
+            disable: true
+        depends_on:
+            postgres:
+                condition: service_healthy
+
+    api:
+        image: ev-images
+        build: .
+        init: true
+        environment:
+            DATABASE_URL: *database-url
+            DATA_DIR: /data
+            PORT: 3000
+            PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set it in .env}
+            URL_SIGNING_SECRET: ${URL_SIGNING_SECRET:?Set it in .env}
+            JWKS_URL: ${JWKS_URL:?Set it in .env}
+            JWT_ISSUER: ${JWT_ISSUER:?Set it in .env}
+            JWT_AUDIENCE: ${JWT_AUDIENCE:-}
+            CORS_ORIGINS: ${CORS_ORIGINS:-}
+            MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-}
+            MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-}
+            UPLOAD_URL_TTL_SECONDS: ${UPLOAD_URL_TTL_SECONDS:-}
+            PUBLIC_CACHE_SECONDS: ${PUBLIC_CACHE_SECONDS:-}
+            TRASH_RETENTION_DAYS: ${TRASH_RETENTION_DAYS:-}
+            IMAGE_FORMATS: ${IMAGE_FORMATS:-}
+            IMAGE_QUALITIES: ${IMAGE_QUALITIES:-}
+            IMAGE_CONCURRENCY: ${IMAGE_CONCURRENCY:-}
+            LOG_LEVEL: ${LOG_LEVEL:-}
+        ports:
+            - "${PORT:-3000}:3000"
+        extra_hosts:
+            - "host.docker.internal:host-gateway"
+        volumes:
+            - images_data:/data
+        depends_on:
+            postgres:
+                condition: service_healthy
+            migrate:
+                condition: service_completed_successfully
+        restart: unless-stopped
+
+volumes:
+    postgres_data:
+    images_data:

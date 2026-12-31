@@ -1,0 +1,48 @@
+{
+    "name": "ev-images",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Image storage and delivery service",
+    "type": "module",
+    "main": "dist/main.js",
+    "scripts": {
+        "dev": "tsx watch --env-file=.env src/main.ts",
+        "build": "tsc -p tsconfig.build.json",
+        "start": "node dist/main.js",
+        "migrate": "node-pg-migrate up --migrations-dir migrations",
+        "typecheck": "tsc --noEmit",
+        "lint": "eslint .",
+        "format": "prettier --write .",
+        "format:check": "prettier --check .",
+        "test": "vitest run",
+        "test:unit": "vitest run --project unit",
+        "test:integration": "vitest run --project integration"
+    },
+    "engines": {
+        "node": ">=24"
+    },
+    "packageManager": "pnpm@11.18.0",
+    "dependencies": {
+        "@hono/node-server": "^2.2.0",
+        "hono": "^4.13.28",
+        "jose": "^6.3.1",
+        "node-pg-migrate": "^9.0.1",
+        "p-limit": "^7.3.3",
+        "pg": "^8.23.1",
+        "pino": "^10.4.0",
+        "sharp": "^0.35.6",
+        "zod": "^4.6.7"
+    },
+    "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@testcontainers/postgresql": "^12.2.4",
+        "@types/node": "^24.19.5",
+        "@types/pg": "^8.23.1",
+        "eslint": "^10.17.0",
+        "prettier": "^3.10.3",
+        "tsx": "^4.23.18",
+        "typescript": "~6.0.3",
+        "typescript-eslint": "^8.79.0",
+        "vitest": "^5.1.2"
+    }
+}
